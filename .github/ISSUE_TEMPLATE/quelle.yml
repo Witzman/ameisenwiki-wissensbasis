@@ -1,0 +1,31 @@
+name: Neue Quelle
+description: Eine Quelle vorschlagen, gegen die geprüft werden kann.
+labels: [quelle]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Name
+    validations:
+      required: true
+  - type: input
+    id: adresse
+    attributes:
+      label: Adresse
+    validations:
+      required: true
+  - type: textarea
+    id: wofuer
+    attributes:
+      label: Wofür ist sie gut?
+    validations:
+      required: true
+  - type: input
+    id: lizenz
+    attributes:
+      label: Lizenz
+  - type: textarea
+    id: zugriff
+    attributes:
+      label: Zugriff
+      description: Download, API, nur im Browser?

@@ -1,0 +1,33 @@
+name: Fehlermeldung
+description: Etwas im Ameisenwiki ist falsch oder veraltet.
+labels: [fehler]
+body:
+  - type: input
+    id: seite
+    attributes:
+      label: Wiki-Seite
+      description: Titel oder Adresse der Seite
+    validations:
+      required: true
+  - type: textarea
+    id: falsch
+    attributes:
+      label: Was ist falsch?
+    validations:
+      required: true
+  - type: textarea
+    id: richtig
+    attributes:
+      label: Richtig wäre
+  - type: input
+    id: quelle
+    attributes:
+      label: Quelle (Link)
+      description: Ohne nachprüfbare Quelle kann nichts als Tatsache ins Wiki.
+  - type: dropdown
+    id: erfahrung
+    attributes:
+      label: Eigene Erfahrung?
+      options:
+        - "ja"
+        - "nein"
