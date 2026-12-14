@@ -133,5 +133,168 @@ class Befehle(Ordner):
         self.assertIn("♀ neu", puffer.getvalue().decode("utf-8"))
 
 
+TOKEN = {"query": {"tokens": {"csrftoken": "abc+\\", "logintoken": "log+\\"}}}
+ERFOLG = {"edit": {"result": "Success", "oldrevid": 7, "newrevid": 9}}
+CAPTCHA = {"edit": {"result": "Failure", "captcha": {"type": "question", "id": "5", "question": "Wieviele Beine?"}}}
+ANGEMELDET = {"query": {"userinfo": {"id": 1, "name": "A"}}}
+ANONYM = {"query": {"userinfo": {"id": 0, "name": "192.0.2.1", "anon": True}}}
+
+
+def paket(revid=7, text="neu"):
+    return {"title": "Messor", "revid": revid, "text": text}
+
+
+def aktionen(fake):
+    return [a["action"] for a in fake.aufrufe]
+
+
+class Speichern(unittest.TestCase):
+    def speichern(self, *antworten, p=None, captcha=None):
+        self.fake = Fake(*antworten)
+        return wiki.Wiki(self.fake).speichern(p or paket(), "Text (Issue: x)", captcha)
+
+    def test_parameter(self):
+        self.assertEqual(self.speichern(seite(), TOKEN, ERFOLG), 9)
+        a = self.fake.aufrufe[-1]
+        self.assertEqual((a["action"], a["assert"], a["baserevid"], a["nocreate"], a["token"]),
+                         ("edit", "user", 7, 1, "abc+\\"))
+        self.assertEqual((a["title"], a["text"], a["summary"]), ("Messor", "neu", "Text (Issue: x)"))
+        self.assertNotIn("bot", a)
+
+    def test_neue_seite(self):
+        self.speichern({"query": {"pages": [{"title": "Messor", "missing": True}]}}, TOKEN, ERFOLG, p=paket(revid=0))
+        a = self.fake.aufrufe[-1]
+        self.assertEqual(a["createonly"], 1)
+        self.assertNotIn("baserevid", a)
+        self.assertNotIn("nocreate", a)
+
+    def test_seite_geaendert(self):
+        with self.assertRaisesRegex(wiki.WikiFehler, "inzwischen geändert"):
+            self.speichern(seite(revid=8))
+        self.assertNotIn("edit", aktionen(self.fake))
+
+    def test_leerer_text(self):
+        with self.assertRaisesRegex(wiki.WikiFehler, "leer"):
+            self.speichern(p=paket(text="  \n"))
+        self.assertEqual(self.fake.aufrufe, [])
+
+    def test_captcha(self):
+        with self.assertRaises(wiki.Captcha) as c:
+            self.speichern(seite(), TOKEN, CAPTCHA)
+        self.assertEqual((c.exception.id, c.exception.frage), ("5", "Wieviele Beine?"))
+
+    def test_captcha_antwort(self):
+        self.speichern(seite(), TOKEN, ERFOLG, captcha=("5", "6"))
+        a = self.fake.aufrufe[-1]
+        self.assertEqual((a["captchaid"], a["captchaword"]), ("5", "6"))
+
+    def test_keine_aenderung(self):
+        self.assertIsNone(self.speichern(seite(), TOKEN, {"edit": {"result": "Success", "nochange": True}}))
+
+    def test_abgelehnt(self):
+        for antwort in ({"error": {"code": "blocked", "info": "x"}}, {"error": {"code": "editconflict", "info": "x"}},
+                        {"edit": {"result": "Failure", "spamblacklist": "boese.example"}}):
+            with self.assertRaises(wiki.WikiFehler, msg=antwort):
+                self.speichern(seite(), TOKEN, antwort)
+
+
+class Anmelden(unittest.TestCase):
+    def test_login(self):
+        fake = Fake(TOKEN, {"login": {"result": "Success"}})
+        wiki.Wiki(fake).anmelden("A@b", "geheim")
+        a = fake.aufrufe[-1]
+        self.assertEqual((a["action"], a["lgname"], a["lgpassword"], a["lgtoken"]), ("login", "A@b", "geheim", "log+\\"))
+
+    def test_login_fehlgeschlagen(self):
+        with self.assertRaises(wiki.WikiFehler) as c:
+            wiki.Wiki(Fake(TOKEN, {"login": {"result": "Failed", "reason": "falsch"}})).anmelden("A@b", "geheim")
+        self.assertIn("falsch", str(c.exception))
+        self.assertNotIn("geheim", str(c.exception))
+
+    def test_angemeldet(self):
+        self.assertTrue(wiki.Wiki(Fake(ANGEMELDET)).angemeldet())
+        self.assertFalse(wiki.Wiki(Fake(ANONYM)).angemeldet())
+
+    def test_zugang_fehlt(self):
+        with self.assertRaises(wiki.WikiFehler) as c:
+            wiki.zugang(pathlib.Path("/gibt/es/nicht.json"))
+        self.assertIn("/gibt/es/nicht.json", str(c.exception))
+        self.assertIn("Spezial:BotPasswords", str(c.exception))
+
+    def test_zugang_unvollstaendig(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = pathlib.Path(t) / "z.json"
+            p.write_text('{"benutzer": "A@b"}', encoding="utf-8")
+            with self.assertRaisesRegex(wiki.WikiFehler, "passwort"):
+                wiki.zugang(p)
+
+
+class BefehlSpeichern(Ordner):
+    def befehl(self, *antworten, extra=()):
+        return lauf(["speichern", str(self.datei), "--issue", "12", "--kommentar", "Text", *extra], *antworten)
+
+    def zeigen(self):
+        self.paket()
+        lauf(["diff", str(self.datei)], seite(text="alt"))
+
+    def test_erfolg_nennt_link(self):
+        self.zeigen()
+        code, out, _, fake = self.befehl(seite(), ANGEMELDET, seite(), TOKEN, ERFOLG)
+        self.assertEqual(code, 0)
+        self.assertIn("https://ameisenwiki.de/index.php?diff=9&oldid=7", out)
+        self.assertEqual(fake.aufrufe[-1]["summary"],
+                         "Text (Issue: https://github.com/Witzman/ameisenwiki-wissensbasis/issues/12)")
+
+    def test_angemeldet_kein_neuer_login(self):
+        self.zeigen()
+        *_, fake = self.befehl(seite(), ANGEMELDET, seite(), TOKEN, ERFOLG)
+        self.assertNotIn("login", aktionen(fake))
+
+    def test_meldet_sich_an(self):
+        self.zeigen()
+        z = self.ordner / "zugang.json"
+        z.write_text('{"benutzer": "A@b", "passwort": "geheim"}', encoding="utf-8")
+        with mock.patch.object(wiki, "ORDNER", self.ordner):
+            code, _, _, fake = self.befehl(seite(), ANONYM, TOKEN, {"login": {"result": "Success"}},
+                                           seite(), TOKEN, ERFOLG)
+        self.assertEqual(code, 0)
+        self.assertIn("login", aktionen(fake))
+
+    def test_ohne_diff(self):
+        self.paket()
+        code, _, err, fake = self.befehl()
+        self.assertEqual(code, 1)
+        self.assertIn("erst diff", err)
+        self.assertEqual(fake.aufrufe, [])
+
+    def test_paket_nach_diff_geaendert(self):
+        self.zeigen()
+        self.paket(text="heimlich anders")
+        code, _, err, fake = self.befehl()
+        self.assertEqual(code, 1)
+        self.assertEqual(fake.aufrufe, [])
+
+    def test_live_revid_anders_als_gezeigt(self):
+        self.zeigen()
+        code, _, err, fake = self.befehl(seite(revid=8))
+        self.assertEqual(code, 1)
+        self.assertNotIn("edit", aktionen(fake))
+
+    def test_captcha_ausgabe(self):
+        self.zeigen()
+        code, out, *_ = self.befehl(seite(), ANGEMELDET, seite(), TOKEN, CAPTCHA)
+        self.assertEqual(code, 2)
+        for teil in ("Nicht gespeichert", "Wieviele Beine?", "--captcha 5"):
+            self.assertIn(teil, out)
+        self.assertTrue(pathlib.Path(f"{self.datei}.gezeigt").exists())
+
+    def test_keine_aenderung(self):
+        self.zeigen()
+        code, out, *_ = self.befehl(seite(), ANGEMELDET, seite(), TOKEN,
+                                    {"edit": {"result": "Success", "nochange": True}})
+        self.assertEqual(code, 0)
+        self.assertIn("Keine Änderung", out)
+
+
 if __name__ == "__main__":
     unittest.main()

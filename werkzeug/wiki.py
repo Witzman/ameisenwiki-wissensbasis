@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
-"""Ameisenwiki über die MediaWiki-API lesen und Änderungen zeigen.
+"""Ameisenwiki über die MediaWiki-API lesen und ändern.
 
 python3 werkzeug/wiki.py lesen TITEL DATEI    Seite als Paket (JSON) speichern
 python3 werkzeug/wiki.py diff DATEI           Paket mit der Live-Fassung vergleichen
+python3 werkzeug/wiki.py speichern DATEI --issue N --kommentar TEXT [--captcha ID ANTWORT]
+
+Gespeichert wird nur, was vorher mit diff gezeigt wurde. Löschen und Verschieben gibt es nicht.
+Zugang: ~/.config/ameisenwiki/zugang.json, {"benutzer": "Name@botname", "passwort": "..."}
 """
 import argparse
 import difflib
@@ -17,12 +21,31 @@ import urllib.parse
 import urllib.request
 
 API = "https://ameisenwiki.de/api.php"
+SEITE = "https://ameisenwiki.de/index.php"
+REPO = "https://github.com/Witzman/ameisenwiki-wissensbasis"
 ORDNER = pathlib.Path.home() / ".config" / "ameisenwiki"
 KENNUNG = "ameisenwiki-werkzeug/1"
 
 
 class WikiFehler(Exception):
     pass
+
+
+class Captcha(WikiFehler):
+    def __init__(self, kennung, frage):
+        super().__init__(f"Captcha: {frage}")
+        self.id, self.frage = kennung, frage
+
+
+def zugang(pfad):
+    try:
+        daten = json.loads(pfad.read_text(encoding="utf-8"))
+        return daten["benutzer"], daten["passwort"]
+    except FileNotFoundError:
+        raise WikiFehler(f"Zugangsdatei fehlt: {pfad}. BotPassword im Wiki unter {SEITE}?title=Spezial:BotPasswords "
+                         'anlegen und als {"benutzer": "Name@botname", "passwort": "..."} speichern.') from None
+    except (KeyError, TypeError, ValueError):
+        raise WikiFehler(f'{pfad}: erwartet {{"benutzer": "Name@botname", "passwort": "..."}}') from None
 
 
 def sitzung(cookie_datei):
@@ -68,6 +91,42 @@ class Wiki:
         text = fassung["slots"]["main"]["content"] if fassung else ""
         return {"title": seite["title"], "revid": fassung["revid"] if fassung else 0, "text": text,
                 "weiterleitung": bool(re.match(r"\s*#(WEITERLEITUNG|REDIRECT)", text, re.IGNORECASE))}
+
+    def token(self, art):
+        return self.anfrage(action="query", meta="tokens", type=art)["query"]["tokens"][f"{art}token"]
+
+    def angemeldet(self):
+        return bool(self.anfrage(action="query", meta="userinfo")["query"]["userinfo"]["id"])
+
+    def anmelden(self, benutzer, passwort):
+        marke = self.token("login")
+        ergebnis = self.anfrage(action="login", lgname=benutzer, lgpassword=passwort, lgtoken=marke)["login"]
+        if ergebnis["result"] != "Success":
+            raise WikiFehler(f"Anmeldung fehlgeschlagen: {ergebnis.get('reason', ergebnis['result'])}")
+
+    def speichern(self, paket, zusammenfassung, captcha=None):
+        """Neue Fassungsnummer, oder None wenn sich nichts geändert hat."""
+        if not paket["text"].strip():
+            raise WikiFehler("Der Text ist leer. Seiten werden nicht geleert.")
+        live = self.lesen(paket["title"])
+        if live["revid"] != paket["revid"]:
+            raise WikiFehler("Die Seite wurde inzwischen geändert. Neu lesen und Änderung übertragen.")
+        # assert=user: nie versehentlich anonym speichern
+        parameter = {"action": "edit", "title": paket["title"], "text": paket["text"],
+                     "summary": zusammenfassung, "assert": "user"}
+        if paket["revid"]:
+            parameter.update(baserevid=paket["revid"], nocreate=1)
+        else:
+            parameter.update(createonly=1)
+        if captcha:
+            parameter.update(captchaid=captcha[0], captchaword=captcha[1])
+        parameter["token"] = self.token("csrf")
+        ergebnis = self.anfrage(**parameter)["edit"]
+        if "captcha" in ergebnis:
+            raise Captcha(str(ergebnis["captcha"].get("id")), ergebnis["captcha"].get("question", "?"))
+        if ergebnis["result"] != "Success":
+            raise WikiFehler(f"Nicht gespeichert: {json.dumps(ergebnis, ensure_ascii=False)}")
+        return None if "nochange" in ergebnis else ergebnis["newrevid"]
 
 
 def vergleich(alt, neu, titel):
@@ -118,6 +177,33 @@ def befehl_diff(wiki, args):
     return 0
 
 
+def befehl_speichern(wiki, args):
+    paket = paket_laden(args.datei)
+    try:
+        gezeigt = json.loads(merker(args.datei).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise WikiFehler(f"Zuerst den Vergleich zeigen (erst diff {args.datei}).") from None
+    if gezeigt["paket"] != pruefsumme(args.datei):
+        raise WikiFehler("Das Paket wurde nach dem Vergleich geändert. erst diff, dann erneut bestätigen lassen.")
+    if wiki.lesen(paket["title"])["revid"] != gezeigt["revid"]:
+        raise WikiFehler("Die Seite wurde inzwischen geändert. Neu lesen und Änderung übertragen.")
+    if not wiki.angemeldet():
+        wiki.anmelden(*zugang(ORDNER / "zugang.json"))
+    try:
+        neu = wiki.speichern(paket, f"{args.kommentar} (Issue: {REPO}/issues/{args.issue})", args.captcha)
+    except Captcha as captcha:
+        print(f"Nicht gespeichert. Das Wiki fragt: {captcha.frage}")
+        print(f"Antwort vom Menschen holen, dann denselben Befehl mit --captcha {captcha.id} ANTWORT wiederholen.")
+        return 2
+    merker(args.datei).unlink()
+    if neu is None:
+        print("Keine Änderung: Das Wiki hat diesen Text bereits.")
+    else:
+        alt = f"diff={neu}&oldid={paket['revid']}" if paket["revid"] else f"oldid={neu}"
+        print(f"Gespeichert: {SEITE}?{alt}")
+    return 0
+
+
 def argumente(argv):
     parser = argparse.ArgumentParser(prog="wiki.py", description="Ameisenwiki lesen und ändern")
     befehle = parser.add_subparsers(dest="befehl", required=True)
@@ -128,6 +214,12 @@ def argumente(argv):
     p = befehle.add_parser("diff", help="Paket mit der Live-Fassung vergleichen")
     p.add_argument("datei", type=pathlib.Path)
     p.set_defaults(tun=befehl_diff)
+    p = befehle.add_parser("speichern", help="gezeigtes Paket ins Wiki schreiben")
+    p.add_argument("datei", type=pathlib.Path)
+    p.add_argument("--issue", type=int, required=True)
+    p.add_argument("--kommentar", required=True)
+    p.add_argument("--captcha", nargs=2, metavar=("ID", "ANTWORT"))
+    p.set_defaults(tun=befehl_speichern)
     return parser.parse_args(argv)
 
 
