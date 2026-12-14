@@ -31,6 +31,13 @@ class Dokumente(unittest.TestCase):
         for stufe in ("Belegt", "Einzelquelle", "Erfahrung", "Unbelegt"):
             self.assertIn(f"| {stufe} |", text("regeln/pruefung.md"))
 
+    def test_quellen(self):
+        namen = "antcat antwiki antweb gbif gabi kass-2022 wong-2023 rote-liste wikipedia foren".split()
+        self.assertEqual(sorted(p.stem for p in (WURZEL / "quellen").glob("*.md")), sorted(namen))
+        for name in namen:
+            for kopf in ("Adresse", "Lizenz", "Zugriff", "Übernehmen", "Grenzen", "Stand"):
+                self.assertIn(f"## {kopf}\n", text(f"quellen/{name}.md"), f"{name}: {kopf}")
+
 
 if __name__ == "__main__":
     unittest.main()
