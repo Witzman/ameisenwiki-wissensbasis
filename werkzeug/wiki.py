@@ -11,6 +11,7 @@ Zugang: ~/.config/ameisenwiki/zugang.json, {"benutzer": "Name@botname", "passwor
 import argparse
 import difflib
 import hashlib
+import http.client
 import http.cookiejar
 import json
 import os
@@ -83,8 +84,11 @@ class Wiki:
         return antwort
 
     def lesen(self, titel):
-        seite = self.anfrage(action="query", prop="revisions", rvprop="ids|content", rvslots="main",
-                             titles=titel)["query"]["pages"][0]
+        abfrage = self.anfrage(action="query", prop="revisions", rvprop="ids|content", rvslots="main",
+                               titles=titel)["query"]
+        if "interwiki" in abfrage:
+            raise WikiFehler(f"Kein Titel in diesem Wiki: {titel!r}")
+        seite = abfrage["pages"][0]
         if seite.get("invalid"):
             raise WikiFehler(f"Ungültiger Titel: {titel!r}")
         fassung = seite.get("revisions", [None])[0]
@@ -96,7 +100,9 @@ class Wiki:
         return self.anfrage(action="query", meta="tokens", type=art)["query"]["tokens"][f"{art}token"]
 
     def angemeldet(self):
-        return bool(self.anfrage(action="query", meta="userinfo")["query"]["userinfo"]["id"])
+        """Name des angemeldeten Kontos, oder None."""
+        konto = self.anfrage(action="query", meta="userinfo")["query"]["userinfo"]
+        return konto["name"] if konto["id"] else None
 
     def anmelden(self, benutzer, passwort):
         marke = self.token("login")
@@ -187,8 +193,15 @@ def befehl_speichern(wiki, args):
         raise WikiFehler("Das Paket wurde nach dem Vergleich geändert. erst diff, dann erneut bestätigen lassen.")
     if wiki.lesen(paket["title"])["revid"] != gezeigt["revid"]:
         raise WikiFehler("Die Seite wurde inzwischen geändert. Neu lesen und Änderung übertragen.")
-    if not wiki.angemeldet():
-        wiki.anmelden(*zugang(ORDNER / "zugang.json"))
+    benutzer, passwort = zugang(ORDNER / "zugang.json")
+    konto = benutzer.split("@")[0].replace("_", " ")
+    konto = konto[:1].upper() + konto[1:]  # so schreibt MediaWiki Kontonamen
+    angemeldet = wiki.angemeldet()
+    if not angemeldet:
+        wiki.anmelden(benutzer, passwort)
+    elif angemeldet != konto:
+        raise WikiFehler(f"Die gespeicherte Sitzung gehört {angemeldet}, die Zugangsdatei nennt {konto}. "
+                         f"{ORDNER / 'sitzung'} löschen und erneut speichern.")
     try:
         neu = wiki.speichern(paket, f"{args.kommentar} (Issue: {REPO}/issues/{args.issue})", args.captcha)
     except Captcha as captcha:
@@ -232,6 +245,9 @@ def main(argv, wiki=None):
         return args.tun(wiki or Wiki(sitzung(ORDNER / "sitzung")), args)
     except (WikiFehler, OSError, ValueError) as fehler:
         print(f"Fehler: {fehler}", file=sys.stderr)
+        return 1
+    except (KeyError, IndexError, TypeError, http.client.HTTPException) as fehler:
+        print(f"Fehler: unerwartete Antwort des Wikis ({type(fehler).__name__}: {fehler})", file=sys.stderr)
         return 1
 
 

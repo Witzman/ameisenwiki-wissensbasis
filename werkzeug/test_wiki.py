@@ -1,5 +1,6 @@
 import contextlib
 import hashlib
+import http.client
 import io
 import json
 import pathlib
@@ -62,6 +63,11 @@ class Lesen(unittest.TestCase):
         with self.assertRaises(wiki.WikiFehler):
             wiki.Wiki(fake).lesen("A|")
 
+    def test_interwiki_titel(self):
+        fake = Fake({"query": {"interwiki": [{"title": "wikipedia:Ameise", "iw": "wikipedia"}]}})
+        with self.assertRaisesRegex(wiki.WikiFehler, "Kein Titel in diesem Wiki"):
+            wiki.Wiki(fake).lesen("wikipedia:Ameise")
+
     def test_api_fehler(self):
         with self.assertRaisesRegex(wiki.WikiFehler, "readonly"):
             wiki.Wiki(Fake({"error": {"code": "readonly", "info": "x"}})).lesen("A")
@@ -115,6 +121,24 @@ class Befehle(Ordner):
         code, _, err, _ = lauf(["diff", str(self.ordner / "fehlt.json")])
         self.assertEqual(code, 1)
         self.assertTrue(err.startswith("Fehler: "), err)
+
+    def test_unerwartete_antwort(self):
+        self.paket()
+        for antwort in ({}, {"query": {"pages": []}}):
+            code, _, err, _ = lauf(["diff", str(self.datei)], antwort)
+            self.assertEqual(code, 1)
+            self.assertTrue(err.startswith("Fehler: "), err)
+
+    def test_abgebrochene_antwort(self):
+        self.paket()
+
+        def senden(parameter):
+            raise http.client.IncompleteRead(b"")
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(wiki.main(["diff", str(self.datei)], wiki.Wiki(senden)), 1)
+        self.assertTrue(err.getvalue().startswith("Fehler: "))
 
     def test_kaputtes_paket(self):
         self.datei.write_text('{"title": "A"}', encoding="utf-8")
@@ -212,8 +236,8 @@ class Anmelden(unittest.TestCase):
         self.assertNotIn("geheim", str(c.exception))
 
     def test_angemeldet(self):
-        self.assertTrue(wiki.Wiki(Fake(ANGEMELDET)).angemeldet())
-        self.assertFalse(wiki.Wiki(Fake(ANONYM)).angemeldet())
+        self.assertEqual(wiki.Wiki(Fake(ANGEMELDET)).angemeldet(), "A")
+        self.assertIsNone(wiki.Wiki(Fake(ANONYM)).angemeldet())
 
     def test_zugang_fehlt(self):
         with self.assertRaises(wiki.WikiFehler) as c:
@@ -230,6 +254,17 @@ class Anmelden(unittest.TestCase):
 
 
 class BefehlSpeichern(Ordner):
+    def setUp(self):
+        super().setUp()
+        self.zugangsdatei("A@b")
+        patch = mock.patch.object(wiki, "ORDNER", self.ordner)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def zugangsdatei(self, benutzer):
+        (self.ordner / "zugang.json").write_text(json.dumps({"benutzer": benutzer, "passwort": "geheim"}),
+                                                 encoding="utf-8")
+
     def befehl(self, *antworten, extra=()):
         return lauf(["speichern", str(self.datei), "--issue", "12", "--kommentar", "Text", *extra], *antworten)
 
@@ -252,13 +287,24 @@ class BefehlSpeichern(Ordner):
 
     def test_meldet_sich_an(self):
         self.zeigen()
-        z = self.ordner / "zugang.json"
-        z.write_text('{"benutzer": "A@b", "passwort": "geheim"}', encoding="utf-8")
-        with mock.patch.object(wiki, "ORDNER", self.ordner):
-            code, _, _, fake = self.befehl(seite(), ANONYM, TOKEN, {"login": {"result": "Success"}},
-                                           seite(), TOKEN, ERFOLG)
+        code, _, _, fake = self.befehl(seite(), ANONYM, TOKEN, {"login": {"result": "Success"}},
+                                       seite(), TOKEN, ERFOLG)
         self.assertEqual(code, 0)
         self.assertIn("login", aktionen(fake))
+
+    def test_sitzung_eines_anderen_kontos(self):
+        self.zeigen()
+        self.zugangsdatei("anderes_Konto@b")
+        code, _, err, fake = self.befehl(seite(), ANGEMELDET)
+        self.assertEqual(code, 1)
+        self.assertIn("sitzung", err)
+        self.assertNotIn("edit", aktionen(fake))
+
+    def test_kontoname_wie_im_wiki(self):
+        self.zeigen()
+        self.zugangsdatei("a@b")
+        code, *_ = self.befehl(seite(), ANGEMELDET, seite(), TOKEN, ERFOLG)
+        self.assertEqual(code, 0)
 
     def test_ohne_diff(self):
         self.paket()

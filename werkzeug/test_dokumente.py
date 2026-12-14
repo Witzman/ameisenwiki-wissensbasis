@@ -27,6 +27,14 @@ class Dokumente(unittest.TestCase):
     def test_claude_liest_agents(self):
         self.assertEqual(text("CLAUDE.md").strip(), "@AGENTS.md")
 
+    def test_prs_nicht_auschecken(self):
+        self.assertIn("gh pr diff", text("AGENTS.md"))
+        self.assertIn("nicht auschecken", text("AGENTS.md"))
+
+    def test_lizenz_wie_im_wiki(self):
+        # Adresse laut siteinfo/rightsinfo des Wikis
+        self.assertIn("(https://creativecommons.org/licenses/by-sa/3.0/)", text("LICENSE-TEXTE.md"))
+
     def test_stufen(self):
         for stufe in ("Belegt", "Einzelquelle", "Erfahrung", "Unbelegt"):
             self.assertIn(f"| {stufe} |", text("regeln/pruefung.md"))
