@@ -14,7 +14,7 @@ ZIP mit Tabellen und PDF zum Download.
 
 ## Übernehmen
 
-Die Einstufung einer einzelnen Art mit Langzitat: Seifert, B. (2011), Naturschutz und Biologische Vielfalt 70 (3): 469-487. Keine Tabellen oder Texte.
+Nur die Tatsache: die Einstufung einer Art, mit Link auf das Rote-Liste-Zentrum und "Einstufung nach Seifert (2011)". Nichts zitieren, keine Texte, Tabellen oder Dateien übernehmen oder veröffentlichen. Keine Lizenz behaupten.
 
 ## Grenzen
 

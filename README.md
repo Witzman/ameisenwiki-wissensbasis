@@ -19,8 +19,10 @@ Du brauchst:
 - Python 3.9 oder neuer
 - [GitHub CLI](https://cli.github.com) (`gh`), angemeldet
 - einen Agenten, der in diesem Ordner arbeitet (er liest `AGENTS.md`)
-- ein Konto im Ameisenwiki (die Registrierung ist geschlossen, das Konto vergibt der Betreiber)
+- ein Konto im Ameisenwiki (siehe unten)
 - ein BotPassword zu diesem Konto
+
+**Wiki-Konto:** Die Registrierung ist geschlossen. Frag mit einem Issue an und nenne den gewünschten Kontonamen. **Keine E-Mail-Adresse und kein Passwort ins Issue schreiben**, Issues sind öffentlich. Der Betreiber legt das Konto an und vereinbart mit dir einen Weg für das erste Passwort.
 
 **BotPassword anlegen:** im Wiki anmelden, https://ameisenwiki.de/index.php?title=Spezial:BotPasswords öffnen, einen Namen wie `werkzeug` wählen, die Rechte "Vorhandene Seiten bearbeiten" und "Seiten erstellen, bearbeiten und verschieben" ankreuzen. Das angezeigte Passwort in `~/.config/ameisenwiki/zugang.json` speichern:
 

@@ -6,16 +6,15 @@ https://www.antweb.org
 
 ## Lizenz
 
-Ungeklärt, nur Fakten mit Quellenangabe. Die Nutzungsbedingungen ließen sich nicht abrufen.
-Das Wiki führt Fotos und Daten von AntWeb als CC BY 4.0; vor einer neuen Übernahme im Browser prüfen.
+CC BY 4.0. So steht es im Feld `license` jeder Antwort der API: "Images and data on AntWeb are licensed under CC BY 4.0". Zu nennen sind AntWeb und Fotograf oder Sammlung.
 
 ## Zugriff
 
-Die Webseite sperrt automatische Abrufe (403). Nicht umgehen.
+API `https://www.antweb.org/v4/` mit eigenem Schlüssel (nur im Kopf `X-API-Key`, nie in der Adresse oder im Repo). Die Webseite selbst sperrt automatische Abrufe; nicht umgehen.
 
 ## Übernehmen
 
-Einzelne Fakten mit Quellenangabe. Keine Texte, Bilder oder Datenbestände übernehmen. Bilder erst, wenn die Lizenz am Bild selbst gelesen wurde.
+Fakten mit Quellenangabe. Fotos mit Fotograf, Sammlungsnummer, "AntWeb" und "CC BY 4.0".
 
 ## Grenzen
 
@@ -23,4 +22,4 @@ Sammlungsbelege zeigen, wo und wann Tiere gefunden wurden, nicht, wo die Art son
 
 ## Stand
 
-14.12.2026: https://www.antweb.org/terms.do antwortet 403, nichts gelesen.
+14.12.2026: Feld `license` in einer API-Antwort gelesen.
