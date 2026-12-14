@@ -38,7 +38,9 @@ python3 werkzeug/wiki.py speichern pakete/titel.json --issue N --kommentar "Kurz
 
 - Gespeichert wird nur der Stand, der mit `diff` gezeigt wurde. Nach jeder Änderung am Paket erneut `diff` und erneut fragen.
 - Wurde die Seite inzwischen geändert, lehnt das Werkzeug ab. Neu lesen, Änderung übertragen, erneut zeigen.
-- Fragt das Wiki ein Captcha (Exit-Code 2), die Frage dem Menschen stellen und nicht selbst raten:
+- Ändert jemand die Seite genau während des Speicherns, führt das Wiki beides zusammen. Das Werkzeug meldet es; den Versionslink dann prüfen.
+- `lesen` ersetzt eine Datei mit anderem Inhalt nur mit `--ueberschreiben`.
+- Fragt das Wiki ein Captcha (Exit-Code 3, Ausgabe "Das Wiki fragt"), die Frage dem Menschen stellen und nicht selbst raten:
   `... --captcha ID ANTWORT`
 
 ## 5. Im Issue berichten

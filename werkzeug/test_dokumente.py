@@ -35,6 +35,13 @@ class Dokumente(unittest.TestCase):
         # Adresse laut siteinfo/rightsinfo des Wikis
         self.assertIn("(https://creativecommons.org/licenses/by-sa/3.0/)", text("LICENSE-TEXTE.md"))
 
+    def test_anleitung_nennt_rechte_und_windows(self):
+        for teil in ("Vorhandene Seiten bearbeiten", "Seiten erstellen, bearbeiten und verschieben", "%USERPROFILE%"):
+            self.assertIn(teil, text("README.md"))
+
+    def test_captcha_code(self):
+        self.assertIn("Exit-Code 3", text("regeln/ablauf.md"))
+
     def test_stufen(self):
         for stufe in ("Belegt", "Einzelquelle", "Erfahrung", "Unbelegt"):
             self.assertIn(f"| {stufe} |", text("regeln/pruefung.md"))

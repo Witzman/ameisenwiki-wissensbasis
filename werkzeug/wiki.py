@@ -11,6 +11,7 @@ Zugang: ~/.config/ameisenwiki/zugang.json, {"benutzer": "Name@botname", "passwor
 import argparse
 import difflib
 import hashlib
+import html
 import http.client
 import http.cookiejar
 import json
@@ -40,7 +41,7 @@ class Captcha(WikiFehler):
 
 def zugang(pfad):
     try:
-        daten = json.loads(pfad.read_text(encoding="utf-8"))
+        daten = json.loads(pfad.read_text(encoding="utf-8-sig"))
         return daten["benutzer"], daten["passwort"]
     except FileNotFoundError:
         raise WikiFehler(f"Zugangsdatei fehlt: {pfad}. BotPassword im Wiki unter {SEITE}?title=Spezial:BotPasswords "
@@ -75,6 +76,7 @@ def sitzung(cookie_datei):
 class Wiki:
     def __init__(self, senden):
         self.senden = senden
+        self.vorgaenger = None  # Fassung, auf die das letzte Speichern aufsetzte
 
     def anfrage(self, **parameter):
         antwort = self.senden(parameter)
@@ -89,6 +91,8 @@ class Wiki:
         if "interwiki" in abfrage:
             raise WikiFehler(f"Kein Titel in diesem Wiki: {titel!r}")
         seite = abfrage["pages"][0]
+        if seite.get("special"):
+            raise WikiFehler(f"Spezialseite, lässt sich nicht bearbeiten: {titel!r}")
         if seite.get("invalid"):
             raise WikiFehler(f"Ungültiger Titel: {titel!r}")
         fassung = seite.get("revisions", [None])[0]
@@ -132,6 +136,7 @@ class Wiki:
             raise Captcha(str(ergebnis["captcha"].get("id")), ergebnis["captcha"].get("question", "?"))
         if ergebnis["result"] != "Success":
             raise WikiFehler(f"Nicht gespeichert: {json.dumps(ergebnis, ensure_ascii=False)}")
+        self.vorgaenger = ergebnis.get("oldrevid")
         return None if "nochange" in ergebnis else ergebnis["newrevid"]
 
 
@@ -141,7 +146,7 @@ def vergleich(alt, neu, titel):
 
 
 def paket_laden(datei):
-    paket = json.loads(datei.read_text(encoding="utf-8"))
+    paket = json.loads(datei.read_text(encoding="utf-8-sig"))
     if not (isinstance(paket, dict) and isinstance(paket.get("title"), str)
             and isinstance(paket.get("revid"), int) and isinstance(paket.get("text"), str)):
         raise WikiFehler(f"{datei}: kein Paket (erwartet title, revid, text)")
@@ -159,8 +164,11 @@ def merker(datei):
 def befehl_lesen(wiki, args):
     seite = wiki.lesen(args.titel)
     weiterleitung = seite.pop("weiterleitung")
+    inhalt = json.dumps(seite, ensure_ascii=False, indent=1)
+    if args.datei.exists() and not args.ueberschreiben and args.datei.read_text(encoding="utf-8-sig") != inhalt:
+        raise WikiFehler(f"{args.datei} gibt es schon mit anderem Inhalt. Anderen Namen wählen oder --ueberschreiben.")
     args.datei.parent.mkdir(parents=True, exist_ok=True)
-    args.datei.write_text(json.dumps(seite, ensure_ascii=False, indent=1), encoding="utf-8")
+    args.datei.write_text(inhalt, encoding="utf-8")
     print(f"{seite['title']}: Fassung {seite['revid']} -> {args.datei}")
     if not seite["revid"]:
         print("Hinweis: Diese Seite gibt es noch nicht.")
@@ -205,15 +213,20 @@ def befehl_speichern(wiki, args):
     try:
         neu = wiki.speichern(paket, f"{args.kommentar} (Issue: {REPO}/issues/{args.issue})", args.captcha)
     except Captcha as captcha:
-        print(f"Nicht gespeichert. Das Wiki fragt: {captcha.frage}")
+        frage = html.unescape(re.sub(r"<[^>]+>", "", captcha.frage))
+        print(f"Nicht gespeichert. Das Wiki fragt: {frage}")
         print(f"Antwort vom Menschen holen, dann denselben Befehl mit --captcha {captcha.id} ANTWORT wiederholen.")
-        return 2
+        return 3
     merker(args.datei).unlink()
     if neu is None:
         print("Keine Änderung: Das Wiki hat diesen Text bereits.")
     else:
-        alt = f"diff={neu}&oldid={paket['revid']}" if paket["revid"] else f"oldid={neu}"
+        vorher = wiki.vorgaenger or paket["revid"]
+        alt = f"diff={neu}&oldid={vorher}" if paket["revid"] else f"oldid={neu}"
         print(f"Gespeichert: {SEITE}?{alt}")
+        if paket["revid"] and vorher != paket["revid"]:
+            print("Achtung: Während des Speicherns gab es eine andere Änderung, das Wiki hat beide zusammengeführt. "
+                  "Versionslink mit dem Menschen prüfen.")
     return 0
 
 
@@ -223,6 +236,7 @@ def argumente(argv):
     p = befehle.add_parser("lesen", help="Seite als Paket speichern")
     p.add_argument("titel")
     p.add_argument("datei", type=pathlib.Path)
+    p.add_argument("--ueberschreiben", action="store_true", help="vorhandene Datei ersetzen")
     p.set_defaults(tun=befehl_lesen)
     p = befehle.add_parser("diff", help="Paket mit der Live-Fassung vergleichen")
     p.add_argument("datei", type=pathlib.Path)

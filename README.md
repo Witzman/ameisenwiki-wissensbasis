@@ -22,13 +22,17 @@ Du brauchst:
 - ein Konto im Ameisenwiki (die Registrierung ist geschlossen, das Konto vergibt der Betreiber)
 - ein BotPassword zu diesem Konto
 
-**BotPassword anlegen:** im Wiki anmelden, https://ameisenwiki.de/index.php?title=Spezial:BotPasswords öffnen, einen Namen wie `werkzeug` wählen, die Rechte zum Bearbeiten und Erstellen von Seiten ankreuzen. Das angezeigte Passwort in `~/.config/ameisenwiki/zugang.json` speichern:
+**BotPassword anlegen:** im Wiki anmelden, https://ameisenwiki.de/index.php?title=Spezial:BotPasswords öffnen, einen Namen wie `werkzeug` wählen, die Rechte "Vorhandene Seiten bearbeiten" und "Seiten erstellen, bearbeiten und verschieben" ankreuzen. Das angezeigte Passwort in `~/.config/ameisenwiki/zugang.json` speichern:
 
 ```json
 {"benutzer": "DeinName@werkzeug", "passwort": "das-angezeigte-passwort"}
 ```
 
-Die Datei nur für dich lesbar machen (`chmod 600`). Sie gehört nie in dieses Repo. Widerrufen geht jederzeit auf derselben Wiki-Seite.
+Die Datei nur für dich lesbar machen (`chmod 600`). Sie gehört nie in dieses Repo.
+
+**Windows:** Die Datei liegt unter `%USERPROFILE%\.config\ameisenwiki\zugang.json`, und statt `python3` heißt der Befehl `py` oder `python`.
+
+ Widerrufen geht jederzeit auf derselben Wiki-Seite.
 
 **Los geht's:** Repo klonen, Agenten darin starten, sagen: "Bearbeite Issue N".
 Der Agent zeigt dir Befund und Vergleich und speichert erst, wenn du zustimmst. Die Änderung steht unter deinem Namen.

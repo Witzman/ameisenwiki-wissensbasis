@@ -1,11 +1,14 @@
 import contextlib
 import hashlib
 import http.client
+import http.server
 import io
 import json
+import os
 import pathlib
 import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -68,6 +71,11 @@ class Lesen(unittest.TestCase):
         with self.assertRaisesRegex(wiki.WikiFehler, "Kein Titel in diesem Wiki"):
             wiki.Wiki(fake).lesen("wikipedia:Ameise")
 
+    def test_spezialseite(self):
+        fake = Fake({"query": {"pages": [{"title": "Spezial:Suche", "special": True}]}})
+        with self.assertRaisesRegex(wiki.WikiFehler, "Spezialseite"):
+            wiki.Wiki(fake).lesen("Spezial:Suche")
+
     def test_api_fehler(self):
         with self.assertRaisesRegex(wiki.WikiFehler, "readonly"):
             wiki.Wiki(Fake({"error": {"code": "readonly", "info": "x"}})).lesen("A")
@@ -78,6 +86,35 @@ class Lesen(unittest.TestCase):
             with mock.patch("urllib.request.OpenerDirector.open", return_value=io.BytesIO(b"<html>Wartung</html>")):
                 with self.assertRaises(wiki.WikiFehler):
                     senden({"action": "query"})
+
+
+class Sitzung(unittest.TestCase):
+    def test_cookies_bleiben_erhalten(self):
+        gesehen = []
+
+        class Antwort(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                gesehen.append(self.headers.get("Cookie"))
+                self.send_response(200)
+                self.send_header("Set-Cookie", "sitz=abc; Path=/")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Antwort)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with tempfile.TemporaryDirectory() as t, \
+                mock.patch.object(wiki, "API", f"http://127.0.0.1:{server.server_port}/"):
+            datei = pathlib.Path(t) / "unter" / "sitzung"
+            wiki.sitzung(datei)({"action": "query"})
+            wiki.sitzung(datei)({"action": "query"})
+            self.assertEqual(datei.stat().st_mode & 0o077, 0 if os.name == "posix" else datei.stat().st_mode & 0o077)
+        self.assertEqual(gesehen, [None, "sitz=abc"])
 
 
 class Vergleich(unittest.TestCase):
@@ -100,7 +137,7 @@ class Befehle(Ordner):
     def test_lesen_meldet_neu_und_weiterleitung(self):
         _, out, *_ = lauf(["lesen", "Neu", str(self.datei)], {"query": {"pages": [{"title": "Neu", "missing": True}]}})
         self.assertIn("gibt es noch nicht", out)
-        _, out, *_ = lauf(["lesen", "A", str(self.datei)], seite(text="#WEITERLEITUNG [[B]]"))
+        _, out, *_ = lauf(["lesen", "A", str(self.ordner / "a.json")], seite(text="#WEITERLEITUNG [[B]]"))
         self.assertIn("Weiterleitung", out)
 
     def test_diff_merkt_gezeigt(self):
@@ -139,6 +176,22 @@ class Befehle(Ordner):
         with contextlib.redirect_stderr(err):
             self.assertEqual(wiki.main(["diff", str(self.datei)], wiki.Wiki(senden)), 1)
         self.assertTrue(err.getvalue().startswith("Fehler: "))
+
+    def test_paket_mit_bom(self):
+        self.datei.write_text(json.dumps(paket()), encoding="utf-8-sig")
+        code, *_ = lauf(["diff", str(self.datei)], seite(text="alt"))
+        self.assertEqual(code, 0)
+
+    def test_lesen_ueberschreibt_keine_aenderung(self):
+        self.paket(text="meine Arbeit")
+        code, _, err, _ = lauf(["lesen", "Messor", str(self.datei)], seite())
+        self.assertEqual(code, 1)
+        self.assertIn("--ueberschreiben", err)
+        self.assertIn("meine Arbeit", self.datei.read_text(encoding="utf-8"))
+        code, *_ = lauf(["lesen", "Messor", str(self.datei), "--ueberschreiben"], seite())
+        self.assertEqual(code, 0)
+        code, *_ = lauf(["lesen", "Messor", str(self.datei)], seite())
+        self.assertEqual(code, 0)
 
     def test_kaputtes_paket(self):
         self.datei.write_text('{"title": "A"}', encoding="utf-8")
@@ -329,10 +382,23 @@ class BefehlSpeichern(Ordner):
     def test_captcha_ausgabe(self):
         self.zeigen()
         code, out, *_ = self.befehl(seite(), ANGEMELDET, seite(), TOKEN, CAPTCHA)
-        self.assertEqual(code, 2)
+        self.assertEqual(code, 3)
         for teil in ("Nicht gespeichert", "Wieviele Beine?", "--captcha 5"):
             self.assertIn(teil, out)
         self.assertTrue(pathlib.Path(f"{self.datei}.gezeigt").exists())
+
+    def test_captcha_ohne_html(self):
+        self.zeigen()
+        frage = {"edit": {"result": "Failure", "captcha": {"id": "5", "question": "Wie viele <b>Beine</b>&nbsp;?"}}}
+        _, out, *_ = self.befehl(seite(), ANGEMELDET, seite(), TOKEN, frage)
+        self.assertIn("Wie viele Beine\xa0?", out)
+
+    def test_warnt_bei_zusammenfuehrung(self):
+        self.zeigen()
+        _, out, *_ = self.befehl(seite(), ANGEMELDET, seite(), TOKEN,
+                                 {"edit": {"result": "Success", "oldrevid": 8, "newrevid": 9}})
+        self.assertIn("zusammengeführt", out)
+        self.assertIn("diff=9&oldid=8", out)
 
     def test_keine_aenderung(self):
         self.zeigen()
